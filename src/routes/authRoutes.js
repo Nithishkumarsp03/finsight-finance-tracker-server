@@ -27,14 +27,24 @@ const authLimiter = rateLimit({
   },
 });
 
-function setRefreshCookie(res, token) {
-  const isProd = env.nodeEnv === 'production';
-  res.cookie('refreshToken', token, {
+function getRefreshCookieOptions(req) {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const isHttps = req.secure || forwardedProto === 'https';
+  return {
     httpOnly: true,
-    sameSite: isProd ? 'none' : 'lax',
-    secure: isProd,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    sameSite: isHttps ? 'none' : 'lax',
+    secure: isHttps,
     path: '/api/v1/auth',
+  };
+}
+
+function setRefreshCookie(req, res, token) {
+  res.cookie('refreshToken', token, {
+    ...getRefreshCookieOptions(req),
+    maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
 
@@ -44,7 +54,7 @@ router.post(
   validate(registerSchema),
   asyncHandler(async (req, res) => {
     const { user, accessToken, refreshToken } = await authService.register(req.body);
-    setRefreshCookie(res, refreshToken);
+    setRefreshCookie(req, res, refreshToken);
     res.status(201).json({ success: true, data: { user, accessToken } });
   })
 );
@@ -55,7 +65,7 @@ router.post(
   validate(loginSchema),
   asyncHandler(async (req, res) => {
     const { user, accessToken, refreshToken } = await authService.login(req.body);
-    setRefreshCookie(res, refreshToken);
+    setRefreshCookie(req, res, refreshToken);
     res.json({ success: true, data: { user, accessToken } });
   })
 );
@@ -65,7 +75,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const token = req.cookies?.refreshToken || req.body?.refreshToken;
     const { user, accessToken, refreshToken } = await authService.refresh(token);
-    setRefreshCookie(res, refreshToken);
+    setRefreshCookie(req, res, refreshToken);
     res.json({ success: true, data: { user, accessToken } });
   })
 );
@@ -75,17 +85,17 @@ router.post(
   asyncHandler(async (req, res) => {
     const token = req.cookies?.refreshToken || req.body?.refreshToken;
     // Try extracting user if bearer header present
-    const authHeader = req.headers.authorization || '';
-    if (authHeader.startsWith('Bearer ')) {
+    const authHeader = req.headers.authorization || req.headers['x-finsight-auth'] || '';
+    if (/^Bearer\s+/i.test(authHeader)) {
       try {
         const jwt = require('jsonwebtoken');
-        const payload = jwt.verify(authHeader.slice(7).trim(), env.jwtAccessSecret);
+        const payload = jwt.verify(authHeader.replace(/^Bearer\s+/i, '').trim(), env.jwtAccessSecret);
         await authService.logout(payload.sub, token);
       } catch {
         // Ignore expired token on logout
       }
     }
-    res.clearCookie('refreshToken', { path: '/api/v1/auth' });
+    res.clearCookie('refreshToken', getRefreshCookieOptions(req));
     res.json({ success: true, data: { loggedOut: true } });
   })
 );

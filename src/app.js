@@ -23,6 +23,7 @@ const dashboardRoutes = require('./routes/dashboardRoutes');
 const exportRoutes = require('./routes/exportRoutes');
 
 const app = express();
+app.set('trust proxy', 1);
 
 const configuredOrigins = String(env.clientUrl || '')
   .split(',')
@@ -51,7 +52,7 @@ const corsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-FinSight-Auth'],
   optionsSuccessStatus: 204,
 };
 
