@@ -28,10 +28,11 @@ const authLimiter = rateLimit({
 });
 
 function setRefreshCookie(res, token) {
+  const isProd = env.nodeEnv === 'production';
   res.cookie('refreshToken', token, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: env.nodeEnv === 'production',
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: '/api/v1/auth',
   });
