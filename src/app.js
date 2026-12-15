@@ -2,14 +2,16 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
+const mongoose = require('mongoose');
 const env = require('./config/env');
+const { connectDB } = require('./config/db');
 const { requireAuth } = require('./middleware/auth');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const { asyncHandler } = require('./utils/asyncHandler');
 const { seedDemoForUser } = require('./utils/seedDemo');
 
 const authRoutes = require('./routes/authRoutes');
-const accountRoutes = require('./routes/accountRoutes');
+const accountRoutes = require('./routes/accountRoutes'); 
 const transactionRoutes = require('./routes/transactionRoutes');
 const importRoutes = require('./routes/importRoutes');
 const investmentRoutes = require('./routes/investmentRoutes');
@@ -22,16 +24,26 @@ const exportRoutes = require('./routes/exportRoutes');
 
 const app = express();
 
-const allowedOrigins = new Set(
-  [env.clientUrl, 'http://localhost:3000', 'http://127.0.0.1:3000'].filter(Boolean)
-);
+const configuredOrigins = String(env.clientUrl || '')
+  .split(',')
+  .map((s) => s.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const allowedOrigins = new Set([
+  ...configuredOrigins,
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+]);
 
 const corsOptions = {
   origin(origin, callback) {
+    const cleanOrigin = origin ? origin.replace(/\/+$/, '') : '';
     if (
-      !origin ||
-      allowedOrigins.has(origin) ||
-      /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/.test(origin)
+      !cleanOrigin ||
+      allowedOrigins.has(cleanOrigin) ||
+      /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/.test(
+        cleanOrigin
+      )
     ) {
       return callback(null, true);
     }
@@ -54,15 +66,37 @@ app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-app.get('/api/v1/health', (req, res) => {
+app.get('/api/v1/health', async (req, res) => {
+  if (env.nodeEnv !== 'test' && mongoose.connection.readyState !== 1) {
+    try {
+      await connectDB();
+    } catch {
+      // report readyState cleanly below
+    }
+  }
+  const states = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
   res.json({
     success: true,
     data: {
       service: 'FinSight API',
       status: 'ok',
+      dbState: states[mongoose.connection.readyState] || 'unknown',
       timestamp: new Date().toISOString(),
     },
   });
+});
+
+// Ensure MongoDB connection is active before handling DB routes (supports serverless & cold starts)
+app.use('/api/v1', async (req, res, next) => {
+  if (env.nodeEnv === 'test' || mongoose.connection.readyState === 1) {
+    return next();
+  }
+  try {
+    await connectDB();
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 });
 
 app.use('/api/v1/auth', authRoutes);
